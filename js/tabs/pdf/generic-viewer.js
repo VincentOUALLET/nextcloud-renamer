@@ -111,7 +111,8 @@
             '.reader-explore-btn{position:relative;transition:background 0.2s}',
             '.reader-explore-btn.reader-explore-active{background:rgba(124,58,237,0.15)!important;border-color:var(--reader-accent,rgb(124 58 237))!important}',
             '.reader-explore-btn.reader-explore-active::after{content:"\\2022";position:absolute;right:4px;top:4px;font-size:12px;color:var(--reader-accent,rgb(124 58 237))}',
-            '#reader-ctx-menu{position:absolute;background:var(--color-background-assistant);border:none;border-radius:8px;padding:6px;display:flex;flex-direction:column;gap:4px;z-index:999999;min-width:160px;touch-action:none}',
+            '#reader-ctx-menu{position:absolute;background:var(--color-background-assistant);border:none;border-radius:8px;padding:6px;display:flex;flex-direction:column;gap:4px;z-index:999999;min-width:160px;touch-action:none;opacity:0;transition:opacity .12s ease;pointer-events:none}',
+            '#reader-ctx-menu.reader-ctx-menu-visible{opacity:1;pointer-events:auto}',
             '#reader-ctx-menu *{color:var(--reader-accent-lighter)}',
             '#reader-ctx-menu button{color:var(--reader-accent-lighter);border:none;border-radius:4px;padding:8px 12px;font-size:13px;cursor:pointer;text-align:left;display:flex;align-items:center;justify-content:space-between}',
             '#reader-ctx-menu button.reader-ctx-active{background:rgba(124,58,237,0.3)}',
@@ -2087,6 +2088,7 @@
             return loadReaderPageFavorites(ctx, filePath).then(function(favPages) {
                 favoritePages = (favPages || []).slice().sort(function(a, b) { return a - b; });
                 favoritesLoaded = true;
+                refreshPageStar();
                 if (favoritesOnlyModeToggle) {
                     favoritesOnlyModeToggle.dataset.active = favoritePages.length ? 'true' : 'false';
                     favoritesOnlyModeToggle.classList.toggle('reader-favorites-only-empty', !favoritePages.length);
@@ -2109,9 +2111,36 @@
                     }
                 }
                 syncStarStatesInSelector();
+                syncFavoritesOnlyButtons();
+                applyFavOnlyGridFilter();
+                return favoritePages;
             }).catch(function() {
                 favoritesLoaded = true;
+                refreshPageStar();
+                return favoritePages;
             });
+        }
+
+        function applyFavOnlyGridFilter() {
+            var grid = document.getElementById('reader-page-selector-grid');
+            if (!grid) return;
+            var showEmpty = favoritesOnlyMode && !favoritePages.length;
+            var allBtns = grid.querySelectorAll('.reader-page-selector-btn');
+            allBtns.forEach(function(b) {
+                var pn = parseInt(b.dataset.page, 10);
+                if (showEmpty) {
+                    b.style.display = 'none';
+                } else if (favoritesOnlyMode && favoritePages.length) {
+                    b.style.display = favoritePages.indexOf(pn) !== -1 ? '' : 'none';
+                } else {
+                    b.style.display = '';
+                }
+            });
+            var noFavGridOverlay = grid.querySelector('.reader-no-favorites-grid-overlay');
+            if (noFavGridOverlay) {
+                noFavGridOverlay.style.display = showEmpty ? 'flex' : 'none';
+            }
+            grid.classList.toggle('reader-grid-no-favorites', showEmpty);
         }
 
         function syncSlidesVisibility() {
@@ -2694,8 +2723,8 @@ var title = document.createElement('h3');
         }
 
         function refreshPageStar() {
+            if (!pageStarBtn || !pageStarBtn.parentNode) return;
             if (favoritesLoaded) {
-                if (!pageStarBtn.parentNode) return;
                 var isFavSynced = favoritePages.indexOf(currentPage) !== -1;
                 pageStarBtn.dataset.favorite = isFavSynced ? 'true' : 'false';
                 pageStarBtn.innerHTML = getReaderStar(isFavSynced);
@@ -2703,7 +2732,10 @@ var title = document.createElement('h3');
             }
             loadReaderPageFavorites(ctx, filePath).then(function(favPages) {
                 if (!pageStarBtn.parentNode) return;
-                var isFav = (favPages || []).indexOf(currentPage) !== -1;
+                var pages = (favPages || []).slice();
+                favoritePages = pages.sort(function(a, b) { return a - b; });
+                favoritesLoaded = true;
+                var isFav = favoritePages.indexOf(currentPage) !== -1;
                 pageStarBtn.dataset.favorite = isFav ? 'true' : 'false';
                 pageStarBtn.innerHTML = getReaderStar(isFav);
             }).catch(function() {});
@@ -3665,15 +3697,27 @@ var centerStar = document.createElement('div');
                 favItem.innerHTML = '<span class="reader-ctx-star">' + starSvg + '</span><span>' + label + '</span>';
             }
 
-            loadReaderPageFavorites(ctx, filePath).then(function(favPages) {
-                if (!favItem.parentNode) return;
-                favState.isFav = (favPages || []).indexOf(currentPage) !== -1;
-                favState.loaded = true;
-                renderFavoriteBtn();
-            }).catch(function() {
-                favState.loaded = true;
-                renderFavoriteBtn();
-            });
+            function resolveCtxFavState() {
+                if (favoritesLoaded) {
+                    favState.isFav = favoritePages.indexOf(currentPage) !== -1;
+                    favState.loaded = true;
+                    renderFavoriteBtn();
+                    return Promise.resolve();
+                }
+                return loadReaderPageFavorites(ctx, filePath).then(function(favPages) {
+                    if (!favItem.parentNode) return;
+                    favoritePages = (favPages || []).slice().sort(function(a, b) { return a - b; });
+                    favoritesLoaded = true;
+                    favState.isFav = favoritePages.indexOf(currentPage) !== -1;
+                    favState.loaded = true;
+                    renderFavoriteBtn();
+                }).catch(function() {
+                    if (!favItem.parentNode) return;
+                    favState.isFav = favoritePages.indexOf(currentPage) !== -1;
+                    favState.loaded = true;
+                    renderFavoriteBtn();
+                });
+            }
 
             favItem.addEventListener('click', function(ev) {
                 ev.stopPropagation();
@@ -3683,14 +3727,18 @@ var centerStar = document.createElement('div');
                 renderFavoriteBtn();
                 toggleReaderPageFavorite(ctx, filePath, currentPage, makeFav).then(function(result) {
                     if (result && result.success) {
-                        refreshPageStar();
+                        var resPages = (result && result.pages) ? result.pages : null;
+                        if (resPages) {
+                            favoritePages = resPages.slice().sort(function(a, b) { return a - b; });
+                            favoritesLoaded = true;
+                        }
                         if (ctx.showToast) {
                             var msg = makeFav
                                 ? ((ctx.t ? ctx.t('readerFavoriteAdded') : '') || 'Page favorite added')
                                 : ((ctx.t ? ctx.t('readerFavoriteRemoved') : '') || 'Page favorite removed');
                             ctx.showToast(msg, 'success');
                         }
-                        closeMenu();
+                        refreshFavorites().then(function() { closeMenu(); }).catch(function() { closeMenu(); });
                     } else {
                         favState.isFav = !makeFav;
                         renderFavoriteBtn();
@@ -3862,20 +3910,25 @@ var centerStar = document.createElement('div');
                     closeMenu();
                 }
             };
+            var closingMenu = false;
             function closeMenu() {
-                if (fsCtxChangeHandler) {
+                if (typeof fsCtxChangeHandler !== 'undefined' && fsCtxChangeHandler) {
                     document.removeEventListener('fullscreenchange', fsCtxChangeHandler);
                 }
-                if (!menu.parentNode) {
+                if (!menu.parentNode || closingMenu) {
                     document.removeEventListener('click', onDocumentClick);
                     document.removeEventListener('keydown', ctxEscHandler, true);
                     return;
                 }
-                menu.remove();
-                contextMenuOpen = false;
-                hideCursor();
-                document.removeEventListener('click', onDocumentClick);
-                document.removeEventListener('keydown', ctxEscHandler, true);
+                closingMenu = true;
+                menu.classList.remove('reader-ctx-menu-visible');
+                setTimeout(function() {
+                    if (menu.parentNode) menu.remove();
+                    contextMenuOpen = false;
+                    hideCursor();
+                    document.removeEventListener('click', onDocumentClick);
+                    document.removeEventListener('keydown', ctxEscHandler, true);
+                }, 130);
             }
             function onDocumentClick(e) {
                 if (!contextMenuOpen || !menu.parentNode) {
@@ -3885,6 +3938,13 @@ var centerStar = document.createElement('div');
                 if (menu.contains(e.target)) return;
                 closeMenu();
             }
+            function revealCtxMenu() {
+                if (!menu.parentNode) return;
+                requestAnimationFrame(function() {
+                    if (menu.parentNode) menu.classList.add('reader-ctx-menu-visible');
+                });
+            }
+            resolveCtxFavState().then(revealCtxMenu).catch(revealCtxMenu);
             setTimeout(function() {
                 document.addEventListener('click', onDocumentClick);
                 document.addEventListener('keydown', ctxEscHandler, true);
@@ -4309,15 +4369,28 @@ var centerStar = document.createElement('div');
                 favItem.innerHTML = '<span class="reader-ctx-star">' + starSvg + '</span><span>' + label + '</span>';
             }
 
-            loadReaderPageFavorites(ctx, filePath).then(function(favPages) {
-                if (!favItem.parentNode) return;
-                favState.isFav = (favPages || []).indexOf(epubCurrentPage) !== -1;
-                favState.loaded = true;
-                renderFavoriteBtn();
-            }).catch(function() {
-                favState.loaded = true;
-                renderFavoriteBtn();
-            });
+            function resolveCtxFavState() {
+                if (typeof epubFavoritesLoaded !== 'undefined' && epubFavoritesLoaded) {
+                    favState.isFav = (typeof epubFavoritePages !== 'undefined' ? epubFavoritePages : []).indexOf(epubCurrentPage) !== -1;
+                    favState.loaded = true;
+                    renderFavoriteBtn();
+                    return Promise.resolve();
+                }
+                return loadReaderPageFavorites(ctx, filePath).then(function(favPages) {
+                    if (!favItem.parentNode) return;
+                    var pages = (favPages || []).slice().sort(function(a, b) { return a - b; });
+                    if (typeof epubFavoritePages !== 'undefined') epubFavoritePages = pages;
+                    if (typeof epubFavoritesLoaded !== 'undefined') epubFavoritesLoaded = true;
+                    favState.isFav = pages.indexOf(epubCurrentPage) !== -1;
+                    favState.loaded = true;
+                    renderFavoriteBtn();
+                }).catch(function() {
+                    if (!favItem.parentNode) return;
+                    favState.isFav = (typeof epubFavoritePages !== 'undefined' ? epubFavoritePages : []).indexOf(epubCurrentPage) !== -1;
+                    favState.loaded = true;
+                    renderFavoriteBtn();
+                });
+            }
 
             favItem.addEventListener('click', function(ev) {
                 ev.stopPropagation();
@@ -4327,6 +4400,17 @@ var centerStar = document.createElement('div');
                 renderFavoriteBtn();
                 toggleReaderPageFavorite(ctx, filePath, epubCurrentPage, makeFav).then(function(result) {
                     if (result && result.success) {
+                        var resPages = (result && result.pages) ? result.pages : null;
+                        if (resPages) {
+                            var sorted = resPages.slice().sort(function(a, b) { return a - b; });
+                            if (typeof epubFavoritePages !== 'undefined') epubFavoritePages = sorted;
+                            if (typeof epubFavoritesLoaded !== 'undefined') epubFavoritesLoaded = true;
+                        } else {
+                            loadReaderPageFavorites(ctx, filePath).then(function(p) {
+                                if (typeof epubFavoritePages !== 'undefined') epubFavoritePages = (p || []).slice().sort(function(a, b) { return a - b; });
+                                if (typeof epubFavoritesLoaded !== 'undefined') epubFavoritesLoaded = true;
+                            }).catch(function() {});
+                        }
                         if (ctx.showToast) {
                             var msg = makeFav
                                 ? ((ctx.t ? ctx.t('readerCtxAddFavorite') : '') || 'Added to favorites')
@@ -4415,20 +4499,25 @@ var centerStar = document.createElement('div');
                     closeMenu();
                 }
             };
+            var closingMenu = false;
             function closeMenu() {
-                if (epubCtxFsChangeHandler) {
+                if (typeof epubCtxFsChangeHandler !== 'undefined' && epubCtxFsChangeHandler) {
                     document.removeEventListener('fullscreenchange', epubCtxFsChangeHandler);
                 }
-                if (!menu.parentNode) {
+                if (!menu.parentNode || closingMenu) {
                     document.removeEventListener('click', onDocumentClick);
                     document.removeEventListener('keydown', ctxEscHandler, true);
                     return;
                 }
-                menu.remove();
-                epubContextMenuOpen = false;
-                hideCursor();
-                document.removeEventListener('click', onDocumentClick);
-                document.removeEventListener('keydown', ctxEscHandler, true);
+                closingMenu = true;
+                menu.classList.remove('reader-ctx-menu-visible');
+                setTimeout(function() {
+                    if (menu.parentNode) menu.remove();
+                    epubContextMenuOpen = false;
+                    hideCursor();
+                    document.removeEventListener('click', onDocumentClick);
+                    document.removeEventListener('keydown', ctxEscHandler, true);
+                }, 130);
             }
             function onDocumentClick(e) {
                 if (!epubContextMenuOpen || !menu.parentNode) {
@@ -4437,6 +4526,18 @@ var centerStar = document.createElement('div');
                 }
                 if (menu.contains(e.target)) return;
                 closeMenu();
+            }
+            function revealCtxMenu() {
+                if (!menu.parentNode) return;
+                requestAnimationFrame(function() {
+                    if (menu.parentNode) menu.classList.add('reader-ctx-menu-visible');
+                });
+            }
+            if (typeof resolveCtxFavState === 'function') {
+                resolveCtxFavState().then(revealCtxMenu).catch(revealCtxMenu);
+            } else {
+                renderFavoriteBtn();
+                revealCtxMenu();
             }
             setTimeout(function() {
                 document.addEventListener('click', onDocumentClick);
@@ -4763,11 +4864,13 @@ var centerStar = document.createElement('div');
         var epubFavOnlyBtn = container.querySelector('.reader-favorites-only-btn');
         var epubFavoritesOnlyMode = false;
         var epubFavoritePages = [];
+        var epubFavoritesLoaded = false;
         if (epubFavOnlyBtn) {
             epubFavOnlyBtn.style.opacity = '0.3';
             epubFavOnlyBtn.disabled = true;
             loadReaderPageFavorites(ctx, filePath).then(function(favPages) {
                 epubFavoritePages = (favPages || []).slice().sort(function(a, b) { return a - b; });
+                epubFavoritesLoaded = true;
                 if (epubFavOnlyBtn.parentNode) {
                     epubFavOnlyBtn.disabled = !epubFavoritePages.length;
                 }

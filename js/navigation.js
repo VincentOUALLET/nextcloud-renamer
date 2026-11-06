@@ -163,7 +163,7 @@
         const parentName = parentPath === '/' ? (this.ctx.t('navigationBreadcrumbRoot') || 'Racine') : currentPath.split('/').filter(Boolean).pop() || '..';
         return '<tr class="navigation-preview-row navigation-folder-row" data-folder-path="' + this.ctx.escapeHtml(parentPath) + '">' +
             '<td class="navigation-col-select" style="pointer-events:none;"></td>' +
-            '<td class="navigation-col-audio" style="pointer-events:none;width:36px;text-align:center;padding:4px 2px;">' + FOLDER_SVG + '</td>' +
+            '<td class="navigation-col-audio" style="width:20px;height:20px;text-align:center;padding:0;">' + FOLDER_SVG + '</td>' +
             '<td class="navigation-col-file" style="pointer-events:none;"><span class="navigation-folder-name">' + this.ctx.escapeHtml(parentName) + '</span></td>' +
             '</tr>';
         },

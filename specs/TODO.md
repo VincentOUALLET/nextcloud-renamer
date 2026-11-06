@@ -64,6 +64,17 @@
 
 
 
+## Viewer / Reader — favoris & menu contextuel (session 2026-11-06)
+
+Spec: `specs/SPEC-reader-favorites-sync-context-menu.md`
+
+- [x] **Fav sync (1)**: étoile `reader-page-star-btn` (barre nav) synchronisée avec ajout/suppression via menu contextuel et inversement — appel serveur + mise à jour état client canonique + resynchro UI (nav, favoris-only, grille/sélecteur).
+- [x] **Fav sync (2)**: favoris ajoutés via menu contextuel visibles dans `renamer-modal reader-page-selector-sheet` en mode favoris (état `favoritePages` rafraîchi, filtre grille resynchronisé).
+- [x] **Ctx menu (3)**: menu contextuel sans affichage en deux temps — état initial depuis cache client quand disponible, menu masqué jusqu’à état prêt, apparition en fondu (`opacity` transition). Parité appliquée au menu contextuel EPUB.
+- [ ] Validation manuelle: PDF/CBZ/image/EPUB, nav star ↔ ctx menu ↔ sélecteur favoris-only, navigation entre pages puis ouverture menu.
+
+---
+
 BOUTONS à rajouter dans @icons.js
 
 - PLAY (remplacer l'autre par ce svg) : <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-play h-3.5 w-3.5" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"></path></svg>
