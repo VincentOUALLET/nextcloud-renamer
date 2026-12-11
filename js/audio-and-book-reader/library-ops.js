@@ -224,7 +224,7 @@
             hidePersistentToast(pToast);
             if (data && data.success) {
                 showToast(t('rescanComplete') + ' — ' + data.fileCount + ' ' + t('documents'), 'info');
-                if (lib) { L.invalidateViewCache(); L.loadCollections(lib.id, function () { L.renderCollections(lib); }); }
+                 if (lib) { L.invalidateViewCache(); L.loadCollections(lib.id, function () { var updated = (state.collections || []).filter(function (c) { return c && c.id == col.id; })[0] || col; state.currentCollection = updated; state.view = 'tomes'; L.renderTomes(state.currentCollection); }); }
             } else {
                 showToast(t('scanError') + ' : ' + ((data && data.error) || ''), 'error');
             }
@@ -240,7 +240,16 @@
             function () {
                 apiRequest(getBaseUrl() + '/api/reader/collections/' + col.id, { method: 'DELETE' }).then(function (data) {
                     if (data && data.success) {
-                        if (lib) { L.invalidateViewCache(); L.loadCollections(lib.id, function () { L.renderCollections(lib); }); }
+if (lib) { L.invalidateViewCache(); L.loadCollections(lib.id, function () {
+                    var updated = (state.collections || []).filter(function (c) { return c && c.id === col.id; })[0] || col;
+                    if (state.currentCollection && state.currentCollection.id == col.id) {
+                        state.currentCollection = updated;
+                        state.view = 'tomes';
+                        L.renderTomes(state.currentCollection);
+                    } else {
+                        L.renderCollections(lib);
+                    }
+                }); }
                         showToast(t('deleted'), 'info');
                     } else {
                         showToast(t('scanError'), 'error');

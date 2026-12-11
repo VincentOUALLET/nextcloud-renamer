@@ -1014,6 +1014,7 @@
             if (ctx.state && ctx.state.currentCollection) {
                 var col = ctx.state.currentCollection;
                 var lib = ctx.state.currentLibrary;
+                if (ctx.state) ctx.state.readerReturnView = null;
                 if (typeof ctx.closeReader === 'function') {
                     ctx.closeReader();
                 }
@@ -3583,9 +3584,12 @@ var centerStar = document.createElement('div');
             if (!container.contains(e.target) && e.target !== document.body) {
                 return;
             }
-            showCursor();
-            container.classList.remove('reader-navs-hidden');
-            navsHidden = false;
+            var isArrowNav = (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown');
+            if (!isArrowNav) {
+                showCursor();
+                container.classList.remove('reader-navs-hidden');
+                navsHidden = false;
+            }
             if (e.key === 'Escape' || e.key === 'Esc') {
                 return;
             }
@@ -4715,10 +4719,13 @@ var centerStar = document.createElement('div');
           document.addEventListener('keydown', epubFullScreenKeydown, true);
 
           var onKeyDown = function(e) {
-              e.stopImmediatePropagation();
-              showCursor();
-              container.classList.remove('reader-navs-hidden');
-              epubNavsHidden = false;
+               e.stopImmediatePropagation();
+               var isArrowNav = (e.key === 'ArrowLeft' || e.key === 'ArrowRight');
+               if (!isArrowNav) {
+                   showCursor();
+                   container.classList.remove('reader-navs-hidden');
+                   epubNavsHidden = false;
+               }
               if (e.key === 'Escape' || e.key === 'Esc') {
                   return;
               }

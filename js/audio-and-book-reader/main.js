@@ -26,6 +26,7 @@
         sidebarOpen: true,
         isFullscreen: true,
         readerFavoritesOnly: false,
+        readerReturnView: null,
         covers: {},
         coversLoaded: false,
         progressLoaded: false,

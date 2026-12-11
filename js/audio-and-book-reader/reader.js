@@ -43,6 +43,7 @@
     var MARK_UNREAD_SVG = L.MARK_UNREAD_SVG;
     var NAVIGATE_SVG = L.NAVIGATE_SVG;
     var COVER_SVG = L.COVER_SVG;
+    var CHEVRON_DOWN_SVG = L.CHEVRON_DOWN_SVG;
     var isAudioFile = L.isAudioFile;
 
     function renderReading(tome) {
@@ -61,6 +62,9 @@
                 window.RenamerAudioPlayer.play(key);
             }
             return;
+        }
+        if (!state.readerReturnView && state.view !== 'reading') {
+            state.readerReturnView = state.view;
         }
         state.view = 'reading';
         state.currentTome = { path: key, name: tome.name, tome: tome.tome };
@@ -158,6 +162,9 @@
 
     function renderReadingImages(node, collection) {
         var key = decodeURIComponent(node.folder);
+        if (!state.readerReturnView && state.view !== 'reading') {
+            state.readerReturnView = state.view;
+        }
         state.view = 'reading';
         state.readerImageTomeWasRoot = (state.readerTreePath || []).length === 0;
         state.readerImageTome = {
@@ -299,38 +306,51 @@
 
         if (state.view === 'reading') {
             L.invalidateViewCache();
+            var returnView = state.readerReturnView;
+            state.readerReturnView = null;
             if (wasImageTome) {
                 var exitPath = wasImageTome.exitTreePath || [];
                 state.readerTreePath = exitPath;
-                state.view = 'tomes';
                 state.currentTome = null;
-                L.renderSidebar();
-                L.renderBreadcrumb();
-                if (exitPath.length === 0 && !wasRoot) {
+                if (returnView && (returnView === 'home' || returnView === 'favorites' || returnView === 'libraries')) {
+                    state.view = returnView;
+                    state.currentLibrary = null;
+                    state.currentCollection = null;
+                    state.readerTreePath = [];
+                    updateUrl({ view: returnView });
+                } else if (exitPath.length === 0 && !wasRoot) {
                     var params = { view: 'tomes' };
                     if (state.currentLibrary) params.library = String(state.currentLibrary.id);
                     if (state.currentCollection) params.collection = String(state.currentCollection.id);
                     params.node = null;
                     updateUrl(params);
-                    if (state.currentCollection) {
-                        L.render();
-                    }
+                    state.view = 'tomes';
                 } else if (wasRoot) {
                     state.view = 'collection';
-                     updateUrl({ view: 'collection', library: state.currentLibrary ? String(state.currentLibrary.id) : null });
-                    if (state.currentLibrary) {
-                        L.render();
-                    }
+                    updateUrl({ view: 'collection', library: state.currentLibrary ? String(state.currentLibrary.id) : null });
                 } else {
                     var params2 = { view: 'tomes' };
                     if (state.currentLibrary) params2.library = String(state.currentLibrary.id);
                     if (state.currentCollection) params2.collection = String(state.currentCollection.id);
                     params2.node = exitPath.length ? exitPath.join('.') : null;
                     updateUrl(params2);
-                    if (state.currentCollection) {
-                        L.render();
-                    }
+                    state.view = 'tomes';
                 }
+                L.renderSidebar();
+                L.renderBreadcrumb();
+                L.render();
+                return;
+            }
+            if (returnView && (returnView === 'home' || returnView === 'favorites' || returnView === 'libraries')) {
+                state.view = returnView;
+                state.currentTome = null;
+                state.currentLibrary = null;
+                state.currentCollection = null;
+                state.readerTreePath = [];
+                updateUrl({ view: returnView });
+                L.renderSidebar();
+                L.renderBreadcrumb();
+                L.render();
                 return;
             }
             var params = { view: 'tomes' };
@@ -666,6 +686,7 @@ function resolveReader(opts, cb) {
             if (!document.getElementById('lib-content')) return;
             container.innerHTML = '';
             var wrap = document.createElement('div');
+            wrap.className = 'lib-favorites-view';
             var favorites = state.allFavorites || [];
             if (!Array.isArray(favorites)) favorites = [];
             if (!favorites.length) {
@@ -684,32 +705,133 @@ function resolveReader(opts, cb) {
                 grouped[libKey].items.push({ ctx: ctx, pages: favPages });
             });
             var hasAny = false;
+
+            function makeChevronBtn() {
+                var btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'lib-fav-chevron-btn';
+                btn.setAttribute('aria-expanded', 'true');
+                btn.innerHTML = CHEVRON_DOWN_SVG || '▾';
+                return btn;
+            }
+
+            function measureAndSetOpen(panel) {
+                panel.style.height = 'auto';
+                var h = panel.scrollHeight;
+                panel.style.height = h + 'px';
+                var onEnd = function (e) {
+                    if (e && e.target !== panel) return;
+                    panel.removeEventListener('transitionend', onEnd);
+                    if (!panel.classList.contains('lib-fav-collapsed')) panel.style.height = 'auto';
+                };
+                panel.addEventListener('transitionend', onEnd);
+            }
+
+            function togglePanel(panel, btn, collapsed) {
+                if (collapsed == null) collapsed = !panel.classList.contains('lib-fav-collapsed');
+                if (collapsed) {
+                    var h = panel.scrollHeight;
+                    panel.style.height = h + 'px';
+                    panel.offsetHeight;
+                    panel.classList.add('lib-fav-collapsed');
+                    panel.style.height = '0px';
+                } else {
+                    panel.classList.remove('lib-fav-collapsed');
+                    panel.style.height = '0px';
+                    panel.offsetHeight;
+                    measureAndSetOpen(panel);
+                }
+                if (btn) btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+            }
+
             Object.keys(grouped).forEach(function (libKey) {
                 var g = grouped[libKey];
                 hasAny = true;
+                var libBlock = document.createElement('div');
+                libBlock.className = 'lib-fav-lib-block';
+
                 var libHeader = document.createElement('div');
-                libHeader.className = 'lib-section-sub-title';
-                libHeader.textContent = g.lib.name || '';
-                wrap.appendChild(libHeader);
+                libHeader.className = 'lib-section-sub-title lib-fav-toggle-title';
+                libHeader.setAttribute('role', 'button');
+                libHeader.setAttribute('tabindex', '0');
+                libHeader.setAttribute('aria-expanded', 'true');
+                var libText = document.createElement('span');
+                libText.className = 'lib-fav-toggle-text';
+                libText.textContent = g.lib.name || '';
+                var libChevron = makeChevronBtn();
+                libHeader.appendChild(libText);
+                libHeader.appendChild(libChevron);
+                libBlock.appendChild(libHeader);
+
+                var libBody = document.createElement('div');
+                libBody.className = 'lib-fav-lib-body';
+                libBlock.appendChild(libBody);
+
                 var colGroups = {};
                 g.items.forEach(function (entry) {
                     var colKey = String(entry.ctx.col.id);
                     if (!colGroups[colKey]) colGroups[colKey] = { col: entry.ctx.col, items: [] };
                     colGroups[colKey].items.push(entry);
                 });
+                var colPanels = [];
                 Object.keys(colGroups).forEach(function (colKey) {
                     var cg = colGroups[colKey];
+                    var colBlock = document.createElement('div');
+                    colBlock.className = 'lib-fav-col-block';
+
                     var colHeader = document.createElement('div');
-                    colHeader.className = 'lib-section-title lib-section-col-title';
-                    colHeader.textContent = cg.col.name || t('collection');
-                    wrap.appendChild(colHeader);
+                    colHeader.className = 'lib-section-title lib-section-col-title lib-fav-toggle-title';
+                    colHeader.setAttribute('role', 'button');
+                    colHeader.setAttribute('tabindex', '0');
+                    colHeader.setAttribute('aria-expanded', 'true');
+                    var colText = document.createElement('span');
+                    colText.className = 'lib-fav-toggle-text';
+                    colText.textContent = cg.col.name || t('collection');
+                    var colChevron = makeChevronBtn();
+                    colHeader.appendChild(colText);
+                    colHeader.appendChild(colChevron);
+                    colBlock.appendChild(colHeader);
+
+                    var cardsPanel = document.createElement('div');
+                    cardsPanel.className = 'lib-fav-cards-panel';
                     var cardsCtn = document.createElement('div');
                     cardsCtn.className = 'lib-cards-ctn';
                     cg.items.forEach(function (entry) {
                         cardsCtn.appendChild(renderFavoriteCard(entry.ctx, entry.pages, cg.col));
                     });
-                    wrap.appendChild(cardsCtn);
+                    cardsPanel.appendChild(cardsCtn);
+                    colBlock.appendChild(cardsPanel);
+                    libBody.appendChild(colBlock);
+
+                    colPanels.push({ panel: cardsPanel, btn: colChevron, header: colHeader });
+                    var toggleCol = function (e) {
+                        if (e) e.preventDefault();
+                        togglePanel(cardsPanel, colChevron);
+                        colHeader.setAttribute('aria-expanded', cardsPanel.classList.contains('lib-fav-collapsed') ? 'false' : 'true');
+                    };
+                    colHeader.addEventListener('click', toggleCol);
+                    colChevron.addEventListener('click', function (e) { e.stopPropagation(); toggleCol(e); });
+                    colHeader.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') toggleCol(e); });
                 });
+
+                var toggleLib = function (e) {
+                    if (e) e.preventDefault();
+                    var allCollapsed = colPanels.length > 0 && colPanels.every(function (cp) { return cp.panel.classList.contains('lib-fav-collapsed'); });
+                    var collapse = !allCollapsed;
+                    colPanels.forEach(function (cp) {
+                        if (cp.panel.classList.contains('lib-fav-collapsed') !== collapse) {
+                            togglePanel(cp.panel, cp.btn, collapse);
+                            cp.header.setAttribute('aria-expanded', collapse ? 'false' : 'true');
+                        }
+                    });
+                    libHeader.setAttribute('aria-expanded', collapse ? 'false' : 'true');
+                    libChevron.setAttribute('aria-expanded', collapse ? 'false' : 'true');
+                };
+                libHeader.addEventListener('click', toggleLib);
+                libChevron.addEventListener('click', function (e) { e.stopPropagation(); toggleLib(e); });
+                libHeader.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') toggleLib(e); });
+
+                wrap.appendChild(libBlock);
             });
             if (!hasAny) {
                 wrap.innerHTML = '<div class="lib-empty" data-translation="noFavorites">' + (t('noFavorites') || 'Aucun favori') + '</div>';
@@ -794,6 +916,7 @@ function resolveReader(opts, cb) {
                 L.playAudioFromLibrary(f.path, { library: ctx.lib, collection: ctx.col });
                 return;
             }
+            if (state.view !== 'reading') state.readerReturnView = state.view;
             state.view = 'reading';
             state.currentLibrary = ctx.lib;
             state.currentCollection = ctx.col;

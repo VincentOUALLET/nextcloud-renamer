@@ -3541,3 +3541,68 @@ li.navigation-crumb {
     font-size:13px;
     color:var(--nc-fg-text-muted)
 }
+
+.lib-favorites-view .lib-fav-toggle-title{
+    cursor:pointer;
+    display:flex;
+    align-items:center;
+    gap:6px;
+    user-select:none
+}
+
+.lib-favorites-view .lib-fav-toggle-text{
+    flex:1 1 auto;
+    min-width:0
+}
+
+.lib-fav-chevron-btn{
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    flex:0 0 auto;
+    width:22px;
+    height:22px;
+    padding:0;
+    margin:0;
+    border:none;
+    background:transparent;
+    color:var(--lib-nav-accent, var(--reader-accent-lighter));
+    cursor:pointer;
+    transform:rotate(90deg);
+    transition:transform .2s ease, opacity .15s ease;
+    opacity:.85
+}
+
+.lib-fav-chevron-btn:hover{
+    opacity:1
+}
+
+.lib-fav-chevron-btn svg{
+    width:18px;
+    height:18px;
+    display:block;
+    pointer-events:none
+}
+
+.lib-favorites-view .lib-fav-toggle-title[aria-expanded="false"] .lib-fav-chevron-btn,
+.lib-fav-chevron-btn[aria-expanded="false"]{
+    transform:rotate(0deg)
+}
+
+.lib-fav-cards-panel{
+    overflow:hidden;
+    height:auto;
+    transition:height .22s ease
+}
+
+.lib-fav-cards-panel.lib-fav-collapsed{
+    overflow:hidden
+}
+
+.lib-fav-lib-body{
+    margin-left:0
+}
+
+.lib-fav-lib-block + .lib-fav-lib-block{
+    margin-top:8px
+}

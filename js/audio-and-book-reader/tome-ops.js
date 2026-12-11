@@ -198,6 +198,7 @@
                 L.playAudioFromLibrary(f.path, { library: state.currentLibrary, collection: collection });
                 return;
             }
+            if (state.view !== 'reading') state.readerReturnView = state.view;
             state.view = 'reading';
             state.currentTome = f;
             updateUrl({ view: 'reading', library: String(state.currentLibrary.id), collection: String(state.currentCollection.id), read: f.path });
@@ -707,6 +708,7 @@ var columns = getVisibleColumns(fileTableColumns(state.currentLibrary), state.cu
                     L.playAudioFromLibrary(f.path, { library: library || state.currentLibrary, collection: collection });
                     return;
                 }
+                if (state.view !== 'reading') state.readerReturnView = state.view;
                 state.view = 'reading';
                 state.currentTome = { path: f.path, name: f.name, tome: f.tome || 1 };
                 if (library) {

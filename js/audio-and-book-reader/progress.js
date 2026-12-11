@@ -463,6 +463,7 @@
                 L.playAudioFromLibrary(p.file.path, { library: lib, collection: p.col });
                 return;
             }
+            if (state.view !== 'reading') state.readerReturnView = state.view;
             state.view = 'reading';
             state.currentLibrary = lib;
             state.currentCollection = p.col;

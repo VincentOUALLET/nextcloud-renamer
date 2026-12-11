@@ -76,22 +76,36 @@
             t('contextDelete'),
             msg,
             function () {
-                var url = getWebdavUrl(tome.path);
-                fetch(url, {
-                    method: 'DELETE',
-                    credentials: 'same-origin',
-                    headers: getDavHeaders()
-                }).then(function(r) {
-                    if (r.ok) {
-                    showToast(t('deleted'), 'info');
-                    L.invalidateViewCache();
-                    if (collection && collection.id) {
-                        L.loadCollections(state.currentLibrary.id, function () { L.renderTomes(state.currentCollection); });
+                if (!collection || !collection.id) { showToast(t('scanError'), 'error'); return; }
+                var root = L.getCollectionRoot(collection);
+                if (!root) { showToast(t('scanError'), 'error'); return; }
+                function removeFile(node) {
+                    if (node && Array.isArray(node.files)) {
+                        node.files = node.files.filter(function (f) { return f && f.path !== tome.path; });
                     }
+                    if (node && Array.isArray(node.children)) {
+                        node.children.forEach(removeFile);
+                    }
+                }
+                removeFile(root);
+                var payload = { name: collection.name || '', description: collection.description || '', rules: root };
+                apiRequest(getBaseUrl() + '/api/reader/collections/' + collection.id, {
+                    method: 'PUT',
+                    body: JSON.stringify(payload)
+                }).then(function (data) {
+                    if (data && data.success) {
+                        showToast(t('deleted'), 'info');
+                        L.invalidateViewCache();
+                        L.loadCollections(state.currentLibrary.id, function () {
+                            var updated = (state.collections || []).filter(function (c) { return c && c.id === collection.id; })[0] || collection;
+                            state.currentCollection = updated;
+                            state.view = 'tomes';
+                            L.renderTomes(state.currentCollection);
+                        });
                     } else {
                         showToast(t('scanError'), 'error');
                     }
-                }).catch(function() { showToast(t('scanError'), 'error'); });
+                }).catch(function () { showToast(t('scanError'), 'error'); });
             },
             { danger: true, confirmLabel: t('contextDelete'), cancelLabel: t('cancel') || 'Annuler', dialogId: 'renamer-confirm-delete-tome' }
         );
