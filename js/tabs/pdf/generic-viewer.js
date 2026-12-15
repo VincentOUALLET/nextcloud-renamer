@@ -3218,13 +3218,17 @@ var centerStar = document.createElement('div');
             }
 
             function onSelectorStarClick(starBtn, pageNum) {
-                starBtn.addEventListener('click', function(e) {
-                    e.stopPropagation();
-                    var isFav = starBtn.dataset.favorite === 'true';
-                    var makeFav = !isFav;
-                    starBtn.dataset.favorite = makeFav ? 'true' : 'false';
-                    starBtn.innerHTML = getReaderStar(makeFav);
-                    toggleReaderPageFavorite(ctx, filePath, pageNum, makeFav).then(function(result) {
+                    starBtn.addEventListener('click', function(e) {
+                        e.stopPropagation();
+                        var isFav = starBtn.dataset.favorite === 'true';
+                        var makeFav = !isFav;
+                        var favLocKey = epubLocPerPage > 0 ? Math.round((pageNum - 1) * epubLocPerPage) : pageNum;
+                        if (!makeFav) {
+                            epubFavoritePages.forEach(function(k) { if (epubPageForLoc(k) === pageNum) favLocKey = k; });
+                        }
+                        starBtn.dataset.favorite = makeFav ? 'true' : 'false';
+                        starBtn.innerHTML = getReaderStar(makeFav);
+                        toggleReaderPageFavorite(ctx, filePath, favLocKey, makeFav).then(function(result) {
                         if (ctx.showToast) {
                             var msg = makeFav ?
                                 (ctx.t ? ctx.t('readerFavoriteAdded') : '') || 'Page favorite added' :
@@ -4256,6 +4260,12 @@ var centerStar = document.createElement('div');
         var epubLastLocation = null;
         var epubLastSpineIndex = null;
         var epubPendingQueue = [];
+        var epubNavSentDir = 0;
+        var epubNavInFlight = false;
+        var epubNavSendToken = 0;
+        var epubJumpTargetPage = 0;
+        var epubSessionSampleCount = 0;
+        var epubDisplaySnapshotDone = false;
         try {
             var epubPersisted = JSON.parse(window.localStorage.getItem('renamerEpubPagination') || '{}');
             var epubPersistEntry = epubPersisted[filePath];
@@ -4278,7 +4288,10 @@ var centerStar = document.createElement('div');
                 if (!epubWidthMismatch) {
                     epubLocPerPage = epubPersistEntry.locPerPage;
                     epubTotalPages = epubPersistEntry.totalPages;
-                    epubLocSamples = [epubLocPerPage];
+                    var epubSeedN = Math.min(Math.max(parseInt(epubPersistEntry.n, 10) || 1, 1), 30);
+                    epubLocSamples = [];
+                    for (var epubSeedI = 0; epubSeedI < epubSeedN; epubSeedI++) epubLocSamples.push(epubLocPerPage);
+                    epubDisplaySnapshotDone = epubSeedN >= 20;
                     epubPaginationLocked = true;
                 }
                 pageLabel.textContent = '– / ' + epubDisplayTotal;
@@ -4339,6 +4352,7 @@ var centerStar = document.createElement('div');
         function hideCursor() {
             if (!container.isConnected) return;
             if (epubSettingsState.active) return;
+            if (document.getElementById('reader-page-selector-overlay')) return;
             container.classList.add('reader-cursor-hidden');
         }
 
@@ -4405,30 +4419,66 @@ var centerStar = document.createElement('div');
             document.body.classList.remove('reader-cursor-hidden');
         });
 
+        function epubQueueNav(dir) {
+            epubPendingQueue.push(dir);
+            console.log('[GenericViewer] pagination: navigate' + (dir > 0 ? 'Next' : 'Prev') + ' queued, pendingQueue=' + epubPendingQueue.length + ' queue=[' + epubPendingQueue.join(',') + '] sentDir=' + epubNavSentDir + ' inFlight=' + epubNavInFlight);
+            epubPumpNav();
+        }
+
+        function epubPumpNav() {
+            if (epubNavInFlight || epubPendingQueue.length === 0 || !source.rendition) return;
+            var dir = epubPendingQueue.shift();
+            var fn = dir > 0 ? source.rendition.next : source.rendition.prev;
+            if (typeof fn !== 'function') return;
+            epubNavSentDir = dir;
+            epubNavInFlight = true;
+            var token = ++epubNavSendToken;
+            var done = function() {
+                if (token !== epubNavSendToken) return;
+                epubNavInFlight = false;
+                if (epubNavSentDir === 0) epubPumpNav();
+            };
+            var forceTimeout = function() {
+                if (token !== epubNavSendToken) return;
+                epubNavInFlight = false;
+                if (epubNavSentDir === dir) epubNavSentDir = 0;
+                epubPumpNav();
+            };
+            try {
+                Promise.resolve(source.rendition[dir > 0 ? 'next' : 'prev']()).then(done, done);
+                setTimeout(forceTimeout, 1200);
+            } catch (e) {
+                console.warn('[GenericViewer] epubPumpNav: rendition nav error:', e.message);
+                forceTimeout();
+            }
+        }
+
         function navigatePrev(suppressShow) {
             if (source.rendition && source.rendition.prev) {
-                var qIdxPrev = epubPendingQueue.push(-1) - 1;
-                console.log('[GenericViewer] pagination: navigatePrev queued, pendingQueue=' + epubPendingQueue.length + ' queue=[' + epubPendingQueue.join(',') + ']');
-                try {
-                    source.rendition.prev().catch(function() {});
-                } catch (e) {
-                    if (epubPendingQueue[qIdxPrev] === -1) epubPendingQueue.splice(qIdxPrev, 1);
-                    console.warn('[GenericViewer] navigatePrev: rendition.prev() error:', e.message);
+                if (epubFavoritesOnlyMode && epubFavoritePages && epubFavoritePages.length) {
+                    var curLocPrev = epubFavoriteKeyForCurrent();
+                    var targetPrev = null;
+                    epubFavoritePages.forEach(function(f) { if (curLocPrev !== -1 && f < curLocPrev && (targetPrev === null || f > targetPrev)) targetPrev = f; });
+                    if (targetPrev !== null) goToEpubLocation(targetPrev);
+                    if (!suppressShow) showCursor();
+                    return;
                 }
+                epubQueueNav(-1);
                 if (!suppressShow) showCursor();
             }
         }
 
         function navigateNext(suppressShow) {
             if (source.rendition && source.rendition.next) {
-                var qIdxNext = epubPendingQueue.push(1) - 1;
-                console.log('[GenericViewer] pagination: navigateNext queued, pendingQueue=' + epubPendingQueue.length + ' queue=[' + epubPendingQueue.join(',') + ']');
-                try {
-                    source.rendition.next().catch(function() {});
-                } catch (e) {
-                    if (epubPendingQueue[qIdxNext] === 1) epubPendingQueue.splice(qIdxNext, 1);
-                    console.warn('[GenericViewer] navigateNext: rendition.next() error:', e.message);
+                if (epubFavoritesOnlyMode && epubFavoritePages && epubFavoritePages.length) {
+                    var curLocNext = epubFavoriteKeyForCurrent();
+                    var targetNext = null;
+                    epubFavoritePages.forEach(function(f) { if (curLocNext !== -1 && f > curLocNext && (targetNext === null || f < targetNext)) targetNext = f; });
+                    if (targetNext !== null) goToEpubLocation(targetNext);
+                    if (!suppressShow) showCursor();
+                    return;
                 }
+                epubQueueNav(1);
                 if (!suppressShow) showCursor();
             }
         }
@@ -4436,6 +4486,11 @@ var centerStar = document.createElement('div');
         prevBtn.addEventListener('click', function() { navigatePrev(); });
 
         nextBtn.addEventListener('click', function() { navigateNext(); });
+
+        pageLabel.addEventListener('click', function(e) {
+            e.stopPropagation();
+            openEpubPageSelector();
+        });
 
         var epubSwipeNav = createSwipeNav(container, {
             onPrev: function() { navigatePrev(true); epubSuppressNextClick = true; setTimeout(function() { epubSuppressNextClick = false; }, 800); },
@@ -4500,7 +4555,7 @@ var centerStar = document.createElement('div');
 
             function resolveCtxFavState() {
                 if (typeof epubFavoritesLoaded !== 'undefined' && epubFavoritesLoaded) {
-                    favState.isFav = (typeof epubFavoritePages !== 'undefined' ? epubFavoritePages : []).indexOf(epubCurrentPage) !== -1;
+                    favState.isFav = (typeof epubFavoritePages !== 'undefined' ? epubFavoritePages : []).indexOf(epubFavoriteKeyForCurrent()) !== -1;
                     favState.loaded = true;
                     renderFavoriteBtn();
                     return Promise.resolve();
@@ -4510,12 +4565,12 @@ var centerStar = document.createElement('div');
                     var pages = (favPages || []).slice().sort(function(a, b) { return a - b; });
                     if (typeof epubFavoritePages !== 'undefined') epubFavoritePages = pages;
                     if (typeof epubFavoritesLoaded !== 'undefined') epubFavoritesLoaded = true;
-                    favState.isFav = pages.indexOf(epubCurrentPage) !== -1;
+                    favState.isFav = pages.indexOf(epubFavoriteKeyForCurrent()) !== -1;
                     favState.loaded = true;
                     renderFavoriteBtn();
                 }).catch(function() {
                     if (!favItem.parentNode) return;
-                    favState.isFav = (typeof epubFavoritePages !== 'undefined' ? epubFavoritePages : []).indexOf(epubCurrentPage) !== -1;
+                    favState.isFav = (typeof epubFavoritePages !== 'undefined' ? epubFavoritePages : []).indexOf(epubFavoriteKeyForCurrent()) !== -1;
                     favState.loaded = true;
                     renderFavoriteBtn();
                 });
@@ -4523,11 +4578,12 @@ var centerStar = document.createElement('div');
 
             favItem.addEventListener('click', function(ev) {
                 ev.stopPropagation();
-                if (!favState.loaded || epubCurrentPage === 0) return;
+                var favKey = epubFavoriteKeyForCurrent();
+                if (!favState.loaded || favKey < 0) return;
                 var makeFav = !favState.isFav;
                 favState.isFav = makeFav;
                 renderFavoriteBtn();
-                toggleReaderPageFavorite(ctx, filePath, epubCurrentPage, makeFav).then(function(result) {
+                toggleReaderPageFavorite(ctx, filePath, favKey, makeFav).then(function(result) {
                     if (result && result.success) {
                         var resPages = (result && result.pages) ? result.pages : null;
                         if (resPages) {
@@ -4561,6 +4617,58 @@ var centerStar = document.createElement('div');
             });
 
             menu.appendChild(favItem);
+
+            var nextPageLabel = (ctx.t ? ctx.t('readerCtxNextPage') : '') || 'Page suivante';
+            var nextPageBtn = document.createElement('button');
+            nextPageBtn.type = 'button';
+            nextPageBtn.innerHTML = '<span class="reader-ctx-icon">' + NEXT_SVG + '</span><span>' + nextPageLabel + '</span>';
+            nextPageBtn.addEventListener('click', function(ev) {
+                ev.stopPropagation();
+                navigateNext();
+                closeMenu();
+            });
+            menu.appendChild(nextPageBtn);
+
+            var prevPageLabel = (ctx.t ? ctx.t('readerCtxPrevPage') : '') || 'Page précédente';
+            var prevPageBtn = document.createElement('button');
+            prevPageBtn.type = 'button';
+            prevPageBtn.innerHTML = '<span class="reader-ctx-icon">' + PREV_SVG + '</span><span>' + prevPageLabel + '</span>';
+            prevPageBtn.addEventListener('click', function(ev) {
+                ev.stopPropagation();
+                navigatePrev();
+                closeMenu();
+            });
+            menu.appendChild(prevPageBtn);
+
+            var gridLabel = (ctx.t ? ctx.t('readerAllPages') : '') || 'Grille';
+            var gridItem = document.createElement('button');
+            gridItem.type = 'button';
+            gridItem.innerHTML = '<span class="reader-ctx-icon">' + (window.RenamerIcons ? window.RenamerIcons.GRID : '⊞') + '</span><span>' + gridLabel + '</span>';
+            gridItem.addEventListener('click', function(ev) {
+                ev.stopPropagation();
+                closeMenu();
+                openEpubPageSelector();
+            });
+            menu.appendChild(gridItem);
+
+            var favOnlyShowLabel = (ctx.t ? ctx.t('readerCtxFavOnlyShow') : '') || 'Afficher favoris';
+            var favOnlyClassicLabel = (ctx.t ? ctx.t('readerCtxFavOnlyClassic') : '') || 'Affichage classique';
+            var ctxFavOnlyBtn = document.createElement('button');
+            ctxFavOnlyBtn.type = 'button';
+            ctxFavOnlyBtn.id = 'reader-ctx-favorites-only';
+            ctxFavOnlyBtn.setAttribute('aria-label', epubFavoritesOnlyMode ? favOnlyClassicLabel : favOnlyShowLabel);
+            ctxFavOnlyBtn.innerHTML = '<span class="reader-ctx-icon">' + getReaderStar(epubFavoritesOnlyMode) + '</span><span id="reader-ctx-fav-only-label">' + (epubFavoritesOnlyMode ? favOnlyClassicLabel : favOnlyShowLabel) + '</span>';
+            ctxFavOnlyBtn.classList.toggle('reader-ctx-active', epubFavoritesOnlyMode);
+            ctxFavOnlyBtn.addEventListener('click', function(ev) {
+                ev.stopPropagation();
+                ev.preventDefault();
+                if (epubFavOnlyBtn) epubFavOnlyBtn.click();
+                else epubFavoritesOnlyMode = !epubFavoritesOnlyMode;
+                ctxFavOnlyBtn.setAttribute('aria-label', epubFavoritesOnlyMode ? favOnlyClassicLabel : favOnlyShowLabel);
+                ctxFavOnlyBtn.innerHTML = '<span class="reader-ctx-icon">' + getReaderStar(epubFavoritesOnlyMode) + '</span><span id="reader-ctx-fav-only-label">' + (epubFavoritesOnlyMode ? favOnlyClassicLabel : favOnlyShowLabel) + '</span>';
+                ctxFavOnlyBtn.classList.toggle('reader-ctx-active', epubFavoritesOnlyMode);
+            });
+            menu.appendChild(ctxFavOnlyBtn);
 
             if (!isPWAStandalone()) {
                 var epubFsToggleItem = document.createElement('button');
@@ -4917,7 +5025,7 @@ var centerStar = document.createElement('div');
             if (epubTotalPages > 0) epubDisplayTotal = epubTotalPages;
             try {
                 var epubStore = JSON.parse(window.localStorage.getItem('renamerEpubPagination') || '{}');
-                epubStore[filePath] = { locPerPage: epubLocPerPage, totalPages: epubTotalPages, width: window.innerWidth || 0, height: window.innerHeight || 0 };
+                epubStore[filePath] = { locPerPage: epubLocPerPage, totalPages: epubTotalPages, n: epubLocSamples.length, width: window.innerWidth || 0, height: window.innerHeight || 0 };
                 window.localStorage.setItem('renamerEpubPagination', JSON.stringify(epubStore));
                 console.log('[GenericViewer] pagination: persisted calibration locPerPage=' + epubLocPerPage.toFixed(2) + ' totalPages=' + epubTotalPages);
             } catch (e) {}
@@ -4965,20 +5073,23 @@ var centerStar = document.createElement('div');
                 var deltaLoc = (epubLastLocation !== null) ? locNow - epubLastLocation : 0;
                 var sameSpine = (epubLastSpineIndex !== null && typeof start.index === 'number' && start.index === epubLastSpineIndex);
                 var pendingDir = 0;
-                if (isRelocated && epubPendingQueue.length > 0 && deltaLoc !== 0) {
+                if (isRelocated && deltaLoc !== 0 && epubNavSentDir !== 0 && Math.sign(deltaLoc) === epubNavSentDir) {
+                    pendingDir = epubNavSentDir;
+                    epubNavSentDir = 0;
+                    epubPumpNav();
+                } else if (isRelocated && epubPendingQueue.length > 0 && deltaLoc !== 0) {
                     var matchIdx = epubPendingQueue.indexOf(deltaLoc > 0 ? 1 : -1);
                     if (matchIdx >= 0) { pendingDir = epubPendingQueue[matchIdx]; epubPendingQueue.splice(0, matchIdx + 1); }
                 }
                 var validTurn = !!isRelocated && pendingDir !== 0 && deltaLoc !== 0 && ((pendingDir > 0 && deltaLoc > 0) || (pendingDir < 0 && deltaLoc < 0));
                 var bigJump = epubLocPerPage > 0 && deltaLoc !== 0 && Math.abs(deltaLoc) >= epubLocPerPage * 1.5;
                 var calcInfo = '';
-                if (!epubPaginationLocked && epubLocSamples.length === 0 && start.displayed && start.displayed.total >= 3 && typeof start.index === 'number') {
+                if (!epubPaginationLocked && epubLocSamples.length === 0 && epubLocPerPage === 0 && start.displayed && start.displayed.total >= 3 && typeof start.index === 'number') {
                     var secLocs = epubSectionLocCount(start.index);
                     if (secLocs >= 15) {
                         var measuredLocPerPage = secLocs / start.displayed.total;
                         if (measuredLocPerPage >= 1 && measuredLocPerPage <= 50) {
                             epubLocPerPage = measuredLocPerPage;
-                            epubPaginationLocked = true;
                             epubTotalPages = Math.ceil((locTotal + 1) / measuredLocPerPage);
                             epubDisplayTotal = epubTotalPages;
                             console.log('[GenericViewer] pagination: deterministic measure section=' + start.index + ' secLocs=' + secLocs + ' secPages=' + start.displayed.total + ' locPerPage=' + measuredLocPerPage.toFixed(2) + ' totalPages=' + epubTotalPages);
@@ -4989,38 +5100,53 @@ var centerStar = document.createElement('div');
                 if (loc.atStart) {
                     epubCalibratedPage = 1;
                     calcInfo = 'atStart->page=1';
+                } else if (isRelocated && epubJumpTargetPage > 0 && deltaLoc !== 0) {
+                    epubCalibratedPage = epubJumpTargetPage;
+                    epubJumpTargetPage = 0;
+                    calcInfo = 'jumpToPage -> ' + epubCalibratedPage;
                 } else if (validTurn) {
                     var absDelta = Math.abs(deltaLoc);
                     if (absDelta >= 2 && absDelta <= 80 && sameSpine) {
-                        var locDeviates = epubLocPerPage > 0 && (absDelta > epubLocPerPage * 1.5 || absDelta < epubLocPerPage * 0.6);
-                        if (!epubPaginationLocked || locDeviates) {
+                        var singleTurn = epubLocPerPage === 0 || absDelta <= epubLocPerPage * 2.5;
+                        if (singleTurn) {
+                            var locDeviates = epubLocPerPage > 0 && epubSessionSampleCount === 0 && (absDelta > epubLocPerPage * 1.5 || absDelta < epubLocPerPage * 0.6);
                             if (locDeviates) {
                                 epubLocSamples = [];
+                                epubSessionSampleCount = 0;
+                                epubDisplaySnapshotDone = false;
                                 epubPaginationLocked = false;
                                 calcInfo = 'recalibrate: delta=' + absDelta + ' vs locPerPage=' + epubLocPerPage.toFixed(2) + ' -> unlock+resample ';
                             }
                             epubLocSamples.push(absDelta);
+                            epubSessionSampleCount++;
                             var sampleSum = 0;
                             epubLocSamples.forEach(function(s2) { sampleSum += s2; });
                             epubLocPerPage = sampleSum / epubLocSamples.length;
-                            epubTotalPages = Math.ceil((locTotal + 1) / epubLocPerPage);
-                            if (locDeviates) epubDisplayTotal = epubTotalPages;
-                            if (epubLocSamples.length >= 3) {
+                            if (epubSessionSampleCount >= 20 && !epubDisplaySnapshotDone) {
+                                epubDisplaySnapshotDone = true;
                                 epubPaginationLocked = true;
                                 epubTotalPages = Math.ceil((locTotal + 1) / epubLocPerPage);
                                 epubDisplayTotal = epubTotalPages;
-                                console.log('[GenericViewer] pagination: LOCK locPerPage=' + epubLocPerPage.toFixed(2) + ' totalPages=' + epubTotalPages + ' samples=[' + epubLocSamples.join(',') + ']');
+                                console.log('[GenericViewer] pagination: LOCK locPerPage=' + epubLocPerPage.toFixed(2) + ' totalPages=' + epubTotalPages + ' sessionSamples=' + epubSessionSampleCount + ' totalSamples=' + epubLocSamples.length);
+                                epubPersistPagination();
+                            } else if (epubSessionSampleCount % 20 === 0) {
                                 epubPersistPagination();
                             }
-                            calcInfo += 'sample=' + absDelta + ' samples=[' + epubLocSamples.join(',') + '] locPerPage=' + epubLocPerPage.toFixed(2) + ' locked=' + epubPaginationLocked;
+                            calcInfo += 'sample=' + absDelta + ' sessionN=' + epubSessionSampleCount + ' locPerPage=' + epubLocPerPage.toFixed(2) + ' displayTotal=' + epubDisplayTotal;
                         }
                     }
                     if (epubCalibratedPage > 0) {
-                        epubCalibratedPage = Math.max(1, epubCalibratedPage + pendingDir);
+                        var pagesTurned = 1;
+                        if (epubLocPerPage > 0 && absDelta > epubLocPerPage * 1.5) pagesTurned = Math.max(1, Math.round(absDelta / epubLocPerPage));
+                        epubCalibratedPage = Math.max(1, epubCalibratedPage + pendingDir * pagesTurned);
+                        if (pagesTurned > 1) calcInfo += ' multiPage delta=' + absDelta + ' pages=' + pagesTurned;
                     } else if (epubLocPerPage > 0 && epubLastLocation !== null) {
                         epubCalibratedPage = Math.max(1, Math.floor((epubLastLocation + 1) / epubLocPerPage) + 1 + pendingDir);
                         calcInfo += ' anchor=floor((' + epubLastLocation + '+1)/' + epubLocPerPage.toFixed(2) + ')+1' + (pendingDir > 0 ? '+1' : '-1');
                     }
+                } else if (isRelocated && epubCalibratedPage > 0 && deltaLoc !== 0 && Math.abs(deltaLoc) <= 80 && epubLocPerPage > 0 && Math.abs(deltaLoc) <= epubLocPerPage * 1.5) {
+                    epubCalibratedPage = Math.max(1, epubCalibratedPage + (deltaLoc > 0 ? 1 : -1));
+                    calcInfo = 'desyncFallback delta=' + deltaLoc + ' -> calPage±1';
                 } else if (bigJump) {
                     epubCalibratedPage = Math.floor((locNow + 1) / epubLocPerPage) + 1;
                     if (epubTotalPages > 0) epubCalibratedPage = Math.max(1, Math.min(epubCalibratedPage, epubTotalPages));
@@ -5059,7 +5185,6 @@ var centerStar = document.createElement('div');
                 console.log('[GenericViewer] pagination: relocated=' + !!isRelocated + ' loc=' + locNow + '/' + locTotal + ' delta=' + deltaLoc + ' pendingDir=' + pendingDir + ' validTurn=' + validTurn + ' sameSpine=' + sameSpine + ' index=' + start.index + ' atStart=' + !!loc.atStart + ' atEnd=' + !!loc.atEnd + ' locPerPage=' + (epubLocPerPage ? epubLocPerPage.toFixed(2) : '0') + ' locked=' + epubPaginationLocked + ' totalPages=' + epubTotalPages + ' calPage=' + epubCalibratedPage + ' | ' + calcInfo + ' | label="' + labelText + '"');
                 return;
             }
-            if (isRelocated) epubPendingQueue.length = 0;
             if (locNow >= 0) epubLastLocation = locNow;
             if (typeof start.index === 'number') epubLastSpineIndex = start.index;
             var spineTotal = (source && source.book && source.book.spine && source.book.spine.length) ? source.book.spine.length : 0;
@@ -5087,6 +5212,301 @@ var centerStar = document.createElement('div');
                     }).catch(function() {});
                 } catch(e) {}
             }).catch(function() {});
+        }
+
+        function goToEpubPage(pageNum) {
+            var total = epubDisplayTotal || epubTotalPages;
+            if (!source.rendition || !source.book || !source.book.locations) return;
+            pageNum = Math.max(1, total > 0 ? Math.min(pageNum, total) : pageNum);
+            epubPendingQueue.length = 0;
+            epubNavSentDir = 0;
+            epubJumpTargetPage = pageNum;
+            epubCalibratedPage = pageNum;
+            var locs = source.book.locations;
+            var locTotal = (typeof locs.total === 'number' && locs.total > 0) ? locs.total : 0;
+            var cfi = null;
+            try {
+                if (locTotal > 0 && epubLocPerPage > 0 && typeof locs.cfiFromLocation === 'function') {
+                    var locIdx = Math.min(locTotal - 1, Math.max(0, Math.round((pageNum - 1) * epubLocPerPage)));
+                    cfi = locs.cfiFromLocation(locIdx);
+                }
+                if (!cfi && total > 0 && typeof locs.cfiFromPercentage === 'function') cfi = locs.cfiFromPercentage((pageNum - 1) / total);
+            } catch (e) { cfi = null; }
+            if (cfi) { try { source.rendition.display(cfi).catch(function() {}); } catch (e) {} }
+        }
+
+        function epubFavoriteKeyForCurrent() {
+            if (epubLastLocation !== null && epubLastLocation >= 0) return epubLastLocation;
+            return epubLocPerPage > 0 && epubCurrentPage > 0 ? Math.round((epubCurrentPage - 1) * epubLocPerPage) : -1;
+        }
+
+        function epubPageForLoc(locIdx) {
+            return epubLocPerPage > 0 ? Math.max(1, Math.floor((locIdx + 1) / epubLocPerPage) + 1) : 0;
+        }
+
+        function goToEpubLocation(locIdx) {
+            if (!source.rendition || !source.book || !source.book.locations || typeof locIdx !== 'number') return;
+            epubPendingQueue.length = 0;
+            epubNavSentDir = 0;
+            epubJumpTargetPage = epubPageForLoc(locIdx);
+            epubCalibratedPage = epubJumpTargetPage;
+            try {
+                var cfi = source.book.locations.cfiFromLocation(Math.max(0, locIdx));
+                if (cfi) source.rendition.display(cfi).catch(function() {});
+            } catch (e) {}
+        }
+
+        function epubClosestFavoriteLoc() {
+            if (!epubFavoritePages || !epubFavoritePages.length) return null;
+            var cur = epubFavoriteKeyForCurrent();
+            if (cur < 0) cur = 0;
+            var best = epubFavoritePages[0], bestDist = Math.abs(best - cur);
+            epubFavoritePages.forEach(function(f) {
+                var dd = Math.abs(f - cur);
+                if (dd < bestDist) { bestDist = dd; best = f; }
+            });
+            return best;
+        }
+
+        function openEpubPageSelector() {
+            var existing = document.getElementById('reader-page-selector-overlay');
+            if (existing) existing.remove();
+            var total = epubDisplayTotal || epubTotalPages;
+            if (!total || total <= 0) return;
+
+            var overlay = document.createElement('dialog');
+            overlay.id = 'reader-page-selector-overlay';
+            overlay.className = 'renamer-modal-overlay';
+
+            var sheet = document.createElement('div');
+            sheet.className = 'renamer-modal reader-page-selector-sheet';
+
+            var modalHeader = document.createElement('div');
+            modalHeader.className = 'reader-modal-header';
+
+            var closeBtn = document.createElement('button');
+            closeBtn.type = 'button';
+            closeBtn.className = 'renamer-btn-icon reader-close-btn';
+            closeBtn.innerHTML = '×';
+            closeBtn.setAttribute('aria-label', 'Fermer');
+            closeBtn.setAttribute('role', 'button');
+
+            var selectorFavOnlyBtn = document.createElement('button');
+            selectorFavOnlyBtn.type = 'button';
+            selectorFavOnlyBtn.className = 'renamer-btn renamer-btn-secondary reader-favorites-only-btn';
+            selectorFavOnlyBtn.dataset.action = 'selector-favorites-only';
+            selectorFavOnlyBtn.dataset.on = epubFavoritesOnlyMode ? 'true' : 'false';
+            selectorFavOnlyBtn.title = (ctx.t ? ctx.t('readerFavoritesOnlyHint') : '') || 'Show only favorite pages';
+            selectorFavOnlyBtn.setAttribute('aria-label', (ctx.t ? ctx.t('readerFavoritesOnlyHint') : '') || 'Show only favorite pages');
+            selectorFavOnlyBtn.innerHTML = getReaderStar(epubFavoritesOnlyMode);
+            selectorFavOnlyBtn.style.cssText = 'width:32px;height:32px;font-size:14px;padding:6px;margin-right:4px;';
+            modalHeader.appendChild(selectorFavOnlyBtn);
+            modalHeader.appendChild(closeBtn);
+            sheet.appendChild(modalHeader);
+
+            var tomeSearchWrap = document.createElement('div');
+            tomeSearchWrap.className = 'reader-tome-search-wrap';
+            var searchInput = document.createElement('input');
+            searchInput.type = 'text';
+            searchInput.inputMode = 'numeric';
+            searchInput.placeholder = (ctx.t ? ctx.t('readerGoToPage') : '') || 'Aller à la page';
+            searchInput.id = 'reader-page-search';
+            tomeSearchWrap.appendChild(searchInput);
+            sheet.appendChild(tomeSearchWrap);
+
+            var grid = document.createElement('div');
+            grid.className = 'reader-page-selector-grid';
+
+            var noFavGridOverlay = document.createElement('div');
+            noFavGridOverlay.className = 'reader-no-favorites-grid-overlay';
+            noFavGridOverlay.style.cssText = 'position:absolute;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:12px;z-index:2;background:rgba(0,0,0,0.85);padding:24px;text-align:center;';
+            var gridIcon = document.createElement('div');
+            gridIcon.style.cssText = 'width:48px;height:48px;font-size:32px;display:flex;align-items:center;justify-content:center;border:2px solid var(--reader-accent-lighter,#a855f7);border-radius:50%;opacity:0.6;color:var(--reader-accent-lighter,#a855f7);';
+            gridIcon.innerHTML = getReaderStar(false);
+            var gridText = document.createElement('div');
+            gridText.style.cssText = 'font-size:14px;color:var(--nc-text);';
+            gridText.textContent = (ctx.t ? ctx.t('readerNoPageFavorites') : '') || 'No favorite pages';
+            noFavGridOverlay.appendChild(gridIcon);
+            noFavGridOverlay.appendChild(gridText);
+            grid.appendChild(noFavGridOverlay);
+
+            function currentEpubPage() {
+                return epubCalibratedPage > 0 ? epubCalibratedPage : epubCurrentPage;
+            }
+
+            function syncHighlight() {
+                var cur = currentEpubPage();
+                grid.querySelectorAll('.reader-page-selector-btn').forEach(function(b) {
+                    b.classList.toggle('selected', parseInt(b.dataset.page, 10) === cur);
+                });
+            }
+
+            function applyFavOnlyGridFilter() {
+                var showEmpty = epubFavoritesOnlyMode && !epubFavoritePages.length;
+                grid.querySelectorAll('.reader-page-selector-btn').forEach(function(b) {
+                    var pn = parseInt(b.dataset.page, 10);
+                    if (showEmpty) b.style.display = 'none';
+                    else if (epubFavoritesOnlyMode && epubFavoritePages.length) b.style.display = epubFavoritePages.some(function(k) { return epubPageForLoc(k) === pn; }) ? '' : 'none';
+                    else b.style.display = '';
+                });
+                grid.classList.toggle('reader-grid-no-favorites', showEmpty);
+                if (noFavGridOverlay) noFavGridOverlay.style.display = showEmpty ? 'flex' : 'none';
+            }
+
+            function syncStarStates(favorites) {
+                if (!favorites) return;
+                favorites.forEach(function(locKey) {
+                    var pp = epubPageForLoc(locKey);
+                    if (!pp) return;
+                    var star = grid.querySelector('.reader-page-star[data-page="' + pp + '"]');
+                    if (star) { star.dataset.favorite = 'true'; star.innerHTML = getReaderStar(true); }
+                });
+            }
+
+            for (var p = 1; p <= total; p++) {
+                (function(pageNum) {
+                    var btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.dataset.page = pageNum;
+                    btn.className = 'reader-page-selector-btn';
+                    btn.style.position = 'relative';
+                    btn.style.height = '72px';
+
+                    var centerStar = document.createElement('div');
+                    centerStar.className = 'reader-page-center-star';
+                    centerStar.innerHTML = (window.RenamerIcons && window.RenamerIcons.OPEN_BOOK_READ) || '';
+                    btn.appendChild(centerStar);
+
+                    var starBtn = document.createElement('button');
+                    starBtn.type = 'button';
+                    starBtn.className = 'reader-page-star';
+                    starBtn.dataset.page = pageNum;
+                    var isFavInitial = epubFavoritePages.some(function(k) { return epubPageForLoc(k) === pageNum; });
+                    starBtn.dataset.favorite = isFavInitial ? 'true' : 'false';
+                    starBtn.setAttribute('aria-label', (ctx.t ? ctx.t('readerToggleFavorite') : '') || 'Toggle favorite');
+                    starBtn.innerHTML = getReaderStar(isFavInitial);
+                    btn.appendChild(starBtn);
+
+                    starBtn.addEventListener('click', function(e) {
+                        e.stopPropagation();
+                        var isFav = starBtn.dataset.favorite === 'true';
+                        var makeFav = !isFav;
+                        starBtn.dataset.favorite = makeFav ? 'true' : 'false';
+                        starBtn.innerHTML = getReaderStar(makeFav);
+                        toggleReaderPageFavorite(ctx, filePath, pageNum, makeFav).then(function(result) {
+                            if (result && result.pages) {
+                                epubFavoritePages = result.pages.slice().sort(function(a2, b2) { return a2 - b2; });
+                                epubFavoritesLoaded = true;
+                            } else {
+                                loadReaderPageFavorites(ctx, filePath).then(function(fp) {
+                                    epubFavoritePages = (fp || []).slice().sort(function(a2, b2) { return a2 - b2; });
+                                    epubFavoritesLoaded = true;
+                                }).catch(function() {});
+                            }
+                            if (ctx.showToast) {
+                                var msg = makeFav ? ((ctx.t ? ctx.t('readerFavoriteAdded') : '') || 'Page favorite added') : ((ctx.t ? ctx.t('readerFavoriteRemoved') : '') || 'Page favorite removed');
+                                ctx.showToast(msg, 'success');
+                            }
+                            applyFavOnlyGridFilter();
+                        }).catch(function() {
+                            starBtn.dataset.favorite = isFav ? 'true' : 'false';
+                            starBtn.innerHTML = getReaderStar(isFav);
+                            if (ctx.showToast) ctx.showToast((ctx.t ? ctx.t('networkError') : '') || 'Network error', 'error');
+                        });
+                    });
+
+                    var numLabel = document.createElement('span');
+                    numLabel.textContent = String(pageNum);
+                    btn.appendChild(numLabel);
+
+                    btn.addEventListener('click', function(e) {
+                        e.stopPropagation();
+                        goToEpubPage(pageNum);
+                        closeSelector();
+                    });
+
+                    grid.appendChild(btn);
+                })(p);
+            }
+
+            selectorFavOnlyBtn.addEventListener('click', function(e) {
+                e.stopPropagation();
+                e.preventDefault();
+                if (epubFavOnlyBtn) epubFavOnlyBtn.click();
+                else epubFavoritesOnlyMode = !epubFavoritesOnlyMode;
+                selectorFavOnlyBtn.dataset.on = epubFavoritesOnlyMode ? 'true' : 'false';
+                selectorFavOnlyBtn.innerHTML = getReaderStar(epubFavoritesOnlyMode);
+                if (epubFavoritesOnlyMode && epubFavoritePages.length && epubFavoritePages.indexOf(epubFavoriteKeyForCurrent()) === -1) {
+                    var closestLoc = epubClosestFavoriteLoc();
+                    if (closestLoc !== null) { goToEpubLocation(closestLoc); syncHighlight(); }
+                }
+                applyFavOnlyGridFilter();
+            });
+
+            searchInput.addEventListener('input', function(e) {
+                var pageNum = parseInt(e.target.value.trim(), 10);
+                if (!isNaN(pageNum) && pageNum >= 1 && pageNum <= total) {
+                    var targetBtn = grid.querySelector('button[data-page="' + pageNum + '"]');
+                    if (targetBtn) {
+                        grid.querySelectorAll('.reader-page-selector-btn').forEach(function(b) { b.classList.remove('selected'); });
+                        targetBtn.classList.add('selected');
+                        targetBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }
+                } else {
+                    syncHighlight();
+                }
+            });
+
+            searchInput.addEventListener('keydown', function(e) {
+                if (e.key === 'Enter') {
+                    var pageNum = parseInt(searchInput.value.trim(), 10);
+                    if (!isNaN(pageNum) && pageNum >= 1 && pageNum <= total) {
+                        goToEpubPage(pageNum);
+                        closeSelector();
+                    }
+                }
+            });
+
+            syncHighlight();
+            if (epubFavoritesLoaded) syncStarStates(epubFavoritePages);
+            else loadReaderPageFavorites(ctx, filePath).then(function(favPages) {
+                epubFavoritePages = (favPages || []).slice().sort(function(a2, b2) { return a2 - b2; });
+                epubFavoritesLoaded = true;
+                syncStarStates(epubFavoritePages);
+                applyFavOnlyGridFilter();
+            }).catch(function() {});
+
+            sheet.appendChild(grid);
+            overlay.appendChild(sheet);
+
+            function closeSelector() {
+                document.removeEventListener('keydown', escHandler, true);
+                if (overlay.parentNode) overlay.remove();
+            }
+
+            closeBtn.addEventListener('click', closeSelector);
+            overlay.addEventListener('click', function(e) {
+                if (e.target === overlay) closeSelector();
+            });
+
+            function escHandler(e) {
+                if (e.key === 'Escape') {
+                    e.stopImmediatePropagation();
+                    closeSelector();
+                }
+            }
+            document.addEventListener('keydown', escHandler, true);
+
+            container.appendChild(overlay);
+            try { overlay.showModal(); } catch (e) { console.warn('[reader] showModal failed', e); }
+
+            applyFavOnlyGridFilter();
+
+            var currentBtn = grid.querySelector('button[data-page="' + currentEpubPage() + '"]');
+            if (currentBtn) currentBtn.scrollIntoView({ behavior: 'auto', block: 'center' });
+
+            searchInput.focus();
+            showCursor();
         }
 
          showCursor();
@@ -5149,6 +5569,10 @@ var centerStar = document.createElement('div');
                 epubFavoritesOnlyMode = !epubFavoritesOnlyMode;
                 epubFavOnlyBtn.dataset.on = epubFavoritesOnlyMode ? 'true' : 'false';
                 epubFavOnlyBtn.innerHTML = getReaderStar(epubFavoritesOnlyMode);
+                if (epubFavoritesOnlyMode && epubFavoritePages.length) {
+                    var closestFavLoc = epubClosestFavoriteLoc();
+                    if (closestFavLoc !== null && closestFavLoc !== epubFavoriteKeyForCurrent()) goToEpubLocation(closestFavLoc);
+                }
                 if (ctx.showToast) {
                     ctx.showToast(
                         epubFavoritesOnlyMode
@@ -5201,12 +5625,12 @@ var centerStar = document.createElement('div');
                     updatePageLabel(loc);
                 });
                 source.rendition.on('resized', function() {
-                    epubLocPerPage = 0;
                     epubLocSamples = [];
-                    epubTotalPages = 0;
+                    epubSessionSampleCount = 0;
+                    epubDisplaySnapshotDone = false;
                     epubPaginationLocked = false;
                     if (pageLabel && epubDisplayTotal > 0) pageLabel.textContent = (epubCalibratedPage > 0 ? epubCalibratedPage + ' / ' + epubDisplayTotal : '– / ' + epubDisplayTotal);
-                    console.log('[GenericViewer] pagination: resized -> calibration reset (total/locPerPage recalculated on next turns), calPage kept=' + epubCalibratedPage + ' displayTotal kept=' + epubDisplayTotal);
+                    console.log('[GenericViewer] pagination: resized -> unlocked (locPerPage kept=' + epubLocPerPage.toFixed(2) + ' total kept=' + epubTotalPages + ', re-sampled on next turns), calPage kept=' + epubCalibratedPage + ' displayTotal kept=' + epubDisplayTotal);
                 });
                 var epubTouchStartX = 0;
                 var epubTouchStartY = 0;
@@ -5234,9 +5658,9 @@ var centerStar = document.createElement('div');
                     }
                     if (epubContextMenuOpen) {
                         if (type === 'click') {
-                            document.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+                            (document.body || document.documentElement).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
                         } else if (type === 'keydown' && (ev.key === 'Escape' || ev.key === 'Esc')) {
-                            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+                            (document.body || document.documentElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
                         }
                         return;
                     }
