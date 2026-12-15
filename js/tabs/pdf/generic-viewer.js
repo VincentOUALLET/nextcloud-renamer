@@ -4248,6 +4248,7 @@ var centerStar = document.createElement('div');
         var epubLocPerPage = 0;
         var epubLocSamples = [];
         var epubTotalPages = 0;
+        var epubDisplayTotal = 0;
         var epubPaginationLocked = false;
         var epubCalibratedPage = 0;
         var epubLastLocation = null;
@@ -4255,14 +4256,22 @@ var centerStar = document.createElement('div');
         var epubPendingQueue = [];
         try {
             var epubPersisted = JSON.parse(window.localStorage.getItem('renamerEpubPagination') || '{}');
-            var epubPersistKey = filePath + '|' + Math.round((window.innerWidth || 0) / 100);
-            var epubPersistEntry = epubPersisted[epubPersistKey];
+            var epubPersistEntry = epubPersisted[filePath];
+            if (!epubPersistEntry) {
+                var epubLegacyKeys = Object.keys(epubPersisted).filter(function(k) { return k.indexOf(filePath + '|') === 0; });
+                for (var li = 0; li < epubLegacyKeys.length; li++) {
+                    var legacyEntry = epubPersisted[epubLegacyKeys[li]];
+                    if (legacyEntry && legacyEntry.locPerPage > 0 && legacyEntry.totalPages > 0) { epubPersistEntry = legacyEntry; break; }
+                }
+            }
             if (epubPersistEntry && epubPersistEntry.locPerPage > 0 && epubPersistEntry.totalPages > 0) {
                 epubLocPerPage = epubPersistEntry.locPerPage;
                 epubTotalPages = epubPersistEntry.totalPages;
+                epubDisplayTotal = epubPersistEntry.totalPages;
                 epubLocSamples = [epubLocPerPage];
                 epubPaginationLocked = true;
-                console.log('[GenericViewer] pagination: loaded persisted calibration locPerPage=' + epubLocPerPage.toFixed(2) + ' totalPages=' + epubTotalPages + ' key=' + epubPersistKey);
+                pageLabel.textContent = '– / ' + epubDisplayTotal;
+                console.log('[GenericViewer] pagination: loaded persisted calibration locPerPage=' + epubLocPerPage.toFixed(2) + ' totalPages=' + epubTotalPages + ' storedW=' + (epubPersistEntry.width || '?') + ' curW=' + (window.innerWidth || '?'));
             }
         } catch (e) {}
         var epubContextMenuOpen = false;
@@ -4894,9 +4903,10 @@ var centerStar = document.createElement('div');
         }
 
         function epubPersistPagination() {
+            if (epubTotalPages > 0) epubDisplayTotal = epubTotalPages;
             try {
                 var epubStore = JSON.parse(window.localStorage.getItem('renamerEpubPagination') || '{}');
-                epubStore[filePath + '|' + Math.round((window.innerWidth || 0) / 100)] = { locPerPage: epubLocPerPage, totalPages: epubTotalPages };
+                epubStore[filePath] = { locPerPage: epubLocPerPage, totalPages: epubTotalPages, width: window.innerWidth || 0, height: window.innerHeight || 0 };
                 window.localStorage.setItem('renamerEpubPagination', JSON.stringify(epubStore));
                 console.log('[GenericViewer] pagination: persisted calibration locPerPage=' + epubLocPerPage.toFixed(2) + ' totalPages=' + epubTotalPages);
             } catch (e) {}
@@ -4956,6 +4966,7 @@ var centerStar = document.createElement('div');
                             epubLocPerPage = measuredLocPerPage;
                             epubPaginationLocked = true;
                             epubTotalPages = Math.ceil((locTotal + 1) / measuredLocPerPage);
+                            epubDisplayTotal = epubTotalPages;
                             console.log('[GenericViewer] pagination: deterministic measure section=' + start.index + ' secLocs=' + secLocs + ' secPages=' + start.displayed.total + ' locPerPage=' + measuredLocPerPage.toFixed(2) + ' totalPages=' + epubTotalPages);
                             epubPersistPagination();
                             calcInfo = 'deterministicMeasure secLocs=' + secLocs + ' secPages=' + start.displayed.total + ' locPerPage=' + measuredLocPerPage.toFixed(2);
@@ -4981,6 +4992,7 @@ var centerStar = document.createElement('div');
                         if (epubLocSamples.length >= 3) {
                             epubPaginationLocked = true;
                             epubTotalPages = Math.ceil((locTotal + 1) / epubLocPerPage);
+                            epubDisplayTotal = epubTotalPages;
                             console.log('[GenericViewer] pagination: LOCK locPerPage=' + epubLocPerPage.toFixed(2) + ' totalPages=' + epubTotalPages + ' samples=[' + epubLocSamples.join(',') + ']');
                             epubPersistPagination();
                         }
@@ -5004,6 +5016,7 @@ var centerStar = document.createElement('div');
                 if (epubTotalPages > 0 && epubCalibratedPage > epubTotalPages) {
                     console.log('[GenericViewer] pagination: total raised ' + epubTotalPages + ' -> ' + epubCalibratedPage + ' (estimate was low, atEnd region)');
                     epubTotalPages = epubCalibratedPage;
+                    if (epubPaginationLocked) epubDisplayTotal = epubTotalPages;
                 }
                 epubLastLocation = locNow;
                 if (typeof start.index === 'number') epubLastSpineIndex = start.index;
@@ -5011,6 +5024,12 @@ var centerStar = document.createElement('div');
                 if (epubCalibratedPage > 0 && epubPaginationLocked && epubTotalPages > 0) {
                     labelText = epubCalibratedPage + ' / ' + epubTotalPages;
                     epubCurrentPage = epubCalibratedPage;
+                } else if (epubCalibratedPage > 0 && epubDisplayTotal > 0) {
+                    labelText = epubCalibratedPage + ' / ' + epubDisplayTotal;
+                    epubCurrentPage = epubCalibratedPage;
+                } else if (epubDisplayTotal > 0) {
+                    labelText = '– / ' + epubDisplayTotal;
+                    epubCurrentPage = epubCalibratedPage > 0 ? epubCalibratedPage : locNow + 1;
                 } else {
                     labelText = '';
                     epubCurrentPage = epubCalibratedPage > 0 ? epubCalibratedPage : locNow + 1;
@@ -5025,7 +5044,8 @@ var centerStar = document.createElement('div');
             var spineTotal = (source && source.book && source.book.spine && source.book.spine.length) ? source.book.spine.length : 0;
             if (typeof start.index === 'number' && spineTotal > 0) {
                 epubCurrentPage = start.index + 1;
-                console.log('[GenericViewer] pagination: relocated=' + !!isRelocated + ' locNow=' + locNow + ' locTotal=0 (locations pending) index=' + start.index + ' spineTotal=' + spineTotal + ' | label="" (hidden until locked)');
+                if (epubDisplayTotal > 0) pageLabel.textContent = '– / ' + epubDisplayTotal;
+                console.log('[GenericViewer] pagination: relocated=' + !!isRelocated + ' locNow=' + locNow + ' locTotal=0 (locations pending) index=' + start.index + ' spineTotal=' + spineTotal + ' | label="' + (epubDisplayTotal > 0 ? '– / ' + epubDisplayTotal : '') + '"');
                 return;
             }
             if (start.displayed && start.displayed.total > 0 && start.displayed.page > 0) {
@@ -5164,7 +5184,8 @@ var centerStar = document.createElement('div');
                     epubLocSamples = [];
                     epubTotalPages = 0;
                     epubPaginationLocked = false;
-                    console.log('[GenericViewer] pagination: resized -> calibration reset (total/locPerPage recalculated on next turns), calPage kept=' + epubCalibratedPage);
+                    if (pageLabel && epubDisplayTotal > 0) pageLabel.textContent = (epubCalibratedPage > 0 ? epubCalibratedPage + ' / ' + epubDisplayTotal : '– / ' + epubDisplayTotal);
+                    console.log('[GenericViewer] pagination: resized -> calibration reset (total/locPerPage recalculated on next turns), calPage kept=' + epubCalibratedPage + ' displayTotal kept=' + epubDisplayTotal);
                 });
                 var epubTouchStartX = 0;
                 var epubTouchStartY = 0;
