@@ -91,7 +91,7 @@
             '.reader-page-selector-grid::-webkit-scrollbar-thumb:hover{background:var(--lib-nav-accent,#a855f7)}',
             '.reader-page-selector-btn{margin:0;padding:0;border-radius:5px}',
             'button.reader-page-selector-btn{position:relative;width:100%;height:250px;margin:0;padding:0;border-radius:5px;border:1px solid var(--nc-border);background:transparent;color:var(--nc-text);cursor:pointer;display:flex;align-items:center;justify-content:center;overflow:hidden;box-sizing:border-box}',
-            '#reader-page-selector-overlay .select, #reader-page-selector-overlay button:not(.button-vue,[class^=vs__]), #reader-page-selector-overlay .button, #reader-page-selector-overlay input[type=button], #reader-page-selector-overlay input[type=submit], #reader-page-selector-overlay input[type=reset], .reader-container-layout.reader-container .select, .reader-container-layout.reader-container button:not(.button-vue,[class^=vs__]), .reader-container-layout.reader-container .button, .reader-container-layout.reader-container input[type=button], .reader-container-layout.reader-container input[type=submit], .reader-container-layout.reader-container input[type=reset]{background-color:var(--color-background-reader-button); opacity: 1;}',
+            '#reader-page-selector-overlay .select, #reader-page-selector-overlay button:not(.button-vue,[class^=vs__]), #reader-page-selector-overlay .button, #reader-page-selector-overlay input[type=button], #reader-page-selector-overlay input[type=submit], #reader-page-selector-overlay input[type=reset], .reader-container-layout.reader-container .select, .reader-container-layout.reader-container button:not(.button-vue,[class^=vs__]), .reader-container-layout.reader-container .button, .reader-container-layout.reader-container input[type=button], .reader-container-layout.reader-container input[type=submit], .reader-container-layout.reader-container input[type=reset], .reader-container-epub button:not(.button-vue,[class^=vs__]), .reader-container-epub .button, .reader-container-epub input[type=button], .reader-container-epub input[type=submit], .reader-container-epub input[type=reset]{background-color:var(--color-background-reader-button); opacity: 1;}',
             '.reader-page-selector-btn > span{position:absolute;bottom:2px;right:2px;font-size:14px;background:var(--color-background-reader-button);color:var(--reader-accent-lighter,#c4b5ff);border-radius:3px;padding: 2px 7px;z-index:2;}',
             '.reader-page-selector-btn img{max-width:100%;object-fit:contain;background:#000}',
             'button.reader-page-selector-btn.selected{box-shadow:var(--reader-accent,rgb(124 58 237)) 4px 4px 4px}',
@@ -4221,8 +4221,10 @@ var centerStar = document.createElement('div');
         nextBtn.innerHTML = NEXT_SVG;
         nextBtn.disabled = true;
 
-        var pageLabel = document.createElement('span');
-        pageLabel.className = 'reader-page-label';
+        var pageLabel = document.createElement('button');
+        pageLabel.type = 'button';
+        pageLabel.className = 'renamer-btn renamer-btn-secondary reader-page-label';
+        pageLabel.title = (ctx.t ? ctx.t('readerAllPages') : '') || 'Toutes les pages';
         pageLabel.textContent = '';
 
         leftGroup.appendChild(prevBtn);
@@ -4257,21 +4259,30 @@ var centerStar = document.createElement('div');
         try {
             var epubPersisted = JSON.parse(window.localStorage.getItem('renamerEpubPagination') || '{}');
             var epubPersistEntry = epubPersisted[filePath];
+            var epubStoredWidth = epubPersistEntry && epubPersistEntry.width > 0 ? epubPersistEntry.width : 0;
             if (!epubPersistEntry) {
                 var epubLegacyKeys = Object.keys(epubPersisted).filter(function(k) { return k.indexOf(filePath + '|') === 0; });
+                var epubBestLegacyDist = Infinity;
                 for (var li = 0; li < epubLegacyKeys.length; li++) {
                     var legacyEntry = epubPersisted[epubLegacyKeys[li]];
-                    if (legacyEntry && legacyEntry.locPerPage > 0 && legacyEntry.totalPages > 0) { epubPersistEntry = legacyEntry; break; }
+                    if (!legacyEntry || !(legacyEntry.locPerPage > 0) || !(legacyEntry.totalPages > 0)) continue;
+                    var legacyBucket = parseInt(epubLegacyKeys[li].slice(filePath.length + 1), 10) || 0;
+                    var legacyDist = Math.abs(legacyBucket * 100 - (window.innerWidth || 0));
+                    if (legacyDist < epubBestLegacyDist) { epubBestLegacyDist = legacyDist; epubPersistEntry = legacyEntry; epubStoredWidth = legacyBucket * 100; }
                 }
             }
             if (epubPersistEntry && epubPersistEntry.locPerPage > 0 && epubPersistEntry.totalPages > 0) {
-                epubLocPerPage = epubPersistEntry.locPerPage;
-                epubTotalPages = epubPersistEntry.totalPages;
+                var epubCurWidth = window.innerWidth || 0;
+                var epubWidthMismatch = epubStoredWidth > 0 && epubCurWidth > 0 && (epubCurWidth < epubStoredWidth * 0.6 || epubCurWidth > epubStoredWidth * 1.4);
                 epubDisplayTotal = epubPersistEntry.totalPages;
-                epubLocSamples = [epubLocPerPage];
-                epubPaginationLocked = true;
+                if (!epubWidthMismatch) {
+                    epubLocPerPage = epubPersistEntry.locPerPage;
+                    epubTotalPages = epubPersistEntry.totalPages;
+                    epubLocSamples = [epubLocPerPage];
+                    epubPaginationLocked = true;
+                }
                 pageLabel.textContent = '– / ' + epubDisplayTotal;
-                console.log('[GenericViewer] pagination: loaded persisted calibration locPerPage=' + epubLocPerPage.toFixed(2) + ' totalPages=' + epubTotalPages + ' storedW=' + (epubPersistEntry.width || '?') + ' curW=' + (window.innerWidth || '?'));
+                console.log('[GenericViewer] pagination: loaded persisted calibration locPerPage=' + epubPersistEntry.locPerPage.toFixed(2) + ' totalPages=' + epubPersistEntry.totalPages + ' storedW=' + (epubStoredWidth || '?') + ' curW=' + (epubCurWidth || '?') + ' widthMismatch=' + epubWidthMismatch + ' locked=' + epubPaginationLocked);
             }
         } catch (e) {}
         var epubContextMenuOpen = false;
@@ -4954,11 +4965,14 @@ var centerStar = document.createElement('div');
                 var deltaLoc = (epubLastLocation !== null) ? locNow - epubLastLocation : 0;
                 var sameSpine = (epubLastSpineIndex !== null && typeof start.index === 'number' && start.index === epubLastSpineIndex);
                 var pendingDir = 0;
-                if (isRelocated && epubPendingQueue.length > 0) pendingDir = epubPendingQueue.shift();
+                if (isRelocated && epubPendingQueue.length > 0 && deltaLoc !== 0) {
+                    var matchIdx = epubPendingQueue.indexOf(deltaLoc > 0 ? 1 : -1);
+                    if (matchIdx >= 0) { pendingDir = epubPendingQueue[matchIdx]; epubPendingQueue.splice(0, matchIdx + 1); }
+                }
                 var validTurn = !!isRelocated && pendingDir !== 0 && deltaLoc !== 0 && ((pendingDir > 0 && deltaLoc > 0) || (pendingDir < 0 && deltaLoc < 0));
                 var bigJump = epubLocPerPage > 0 && deltaLoc !== 0 && Math.abs(deltaLoc) >= epubLocPerPage * 1.5;
                 var calcInfo = '';
-                if (!epubPaginationLocked && start.displayed && start.displayed.total >= 3 && typeof start.index === 'number') {
+                if (!epubPaginationLocked && epubLocSamples.length === 0 && start.displayed && start.displayed.total >= 3 && typeof start.index === 'number') {
                     var secLocs = epubSectionLocCount(start.index);
                     if (secLocs >= 15) {
                         var measuredLocPerPage = secLocs / start.displayed.total;
@@ -4968,7 +4982,6 @@ var centerStar = document.createElement('div');
                             epubTotalPages = Math.ceil((locTotal + 1) / measuredLocPerPage);
                             epubDisplayTotal = epubTotalPages;
                             console.log('[GenericViewer] pagination: deterministic measure section=' + start.index + ' secLocs=' + secLocs + ' secPages=' + start.displayed.total + ' locPerPage=' + measuredLocPerPage.toFixed(2) + ' totalPages=' + epubTotalPages);
-                            epubPersistPagination();
                             calcInfo = 'deterministicMeasure secLocs=' + secLocs + ' secPages=' + start.displayed.total + ' locPerPage=' + measuredLocPerPage.toFixed(2);
                         }
                     }
@@ -4976,27 +4989,31 @@ var centerStar = document.createElement('div');
                 if (loc.atStart) {
                     epubCalibratedPage = 1;
                     calcInfo = 'atStart->page=1';
-                } else if (bigJump) {
-                    epubCalibratedPage = Math.floor((locNow + 1) / epubLocPerPage) + 1;
-                    if (epubTotalPages > 0) epubCalibratedPage = Math.max(1, Math.min(epubCalibratedPage, epubTotalPages));
-                    calcInfo = 'bigJumpResync delta=' + deltaLoc + ' formula=floor((' + locNow + '+1)/' + epubLocPerPage.toFixed(2) + ')+1 expDir=' + pendingDir;
                 } else if (validTurn) {
-                    if (Math.abs(deltaLoc) >= 2 && Math.abs(deltaLoc) <= 80 && !epubPaginationLocked) {
-                        epubLocSamples.push(Math.abs(deltaLoc));
-                        var sampleSum = 0;
-                        epubLocSamples.forEach(function(s2) { sampleSum += s2; });
-                        epubLocPerPage = sampleSum / epubLocSamples.length;
-                        if (epubTotalPages === 0) {
+                    var absDelta = Math.abs(deltaLoc);
+                    if (absDelta >= 2 && absDelta <= 80 && sameSpine) {
+                        var locDeviates = epubLocPerPage > 0 && (absDelta > epubLocPerPage * 1.5 || absDelta < epubLocPerPage * 0.6);
+                        if (!epubPaginationLocked || locDeviates) {
+                            if (locDeviates) {
+                                epubLocSamples = [];
+                                epubPaginationLocked = false;
+                                calcInfo = 'recalibrate: delta=' + absDelta + ' vs locPerPage=' + epubLocPerPage.toFixed(2) + ' -> unlock+resample ';
+                            }
+                            epubLocSamples.push(absDelta);
+                            var sampleSum = 0;
+                            epubLocSamples.forEach(function(s2) { sampleSum += s2; });
+                            epubLocPerPage = sampleSum / epubLocSamples.length;
                             epubTotalPages = Math.ceil((locTotal + 1) / epubLocPerPage);
+                            if (locDeviates) epubDisplayTotal = epubTotalPages;
+                            if (epubLocSamples.length >= 3) {
+                                epubPaginationLocked = true;
+                                epubTotalPages = Math.ceil((locTotal + 1) / epubLocPerPage);
+                                epubDisplayTotal = epubTotalPages;
+                                console.log('[GenericViewer] pagination: LOCK locPerPage=' + epubLocPerPage.toFixed(2) + ' totalPages=' + epubTotalPages + ' samples=[' + epubLocSamples.join(',') + ']');
+                                epubPersistPagination();
+                            }
+                            calcInfo += 'sample=' + absDelta + ' samples=[' + epubLocSamples.join(',') + '] locPerPage=' + epubLocPerPage.toFixed(2) + ' locked=' + epubPaginationLocked;
                         }
-                        if (epubLocSamples.length >= 3) {
-                            epubPaginationLocked = true;
-                            epubTotalPages = Math.ceil((locTotal + 1) / epubLocPerPage);
-                            epubDisplayTotal = epubTotalPages;
-                            console.log('[GenericViewer] pagination: LOCK locPerPage=' + epubLocPerPage.toFixed(2) + ' totalPages=' + epubTotalPages + ' samples=[' + epubLocSamples.join(',') + ']');
-                            epubPersistPagination();
-                        }
-                        calcInfo = 'sample=' + Math.abs(deltaLoc) + ' samples=[' + epubLocSamples.join(',') + '] locPerPage=' + epubLocPerPage.toFixed(2) + ' locked=' + epubPaginationLocked;
                     }
                     if (epubCalibratedPage > 0) {
                         epubCalibratedPage = Math.max(1, epubCalibratedPage + pendingDir);
@@ -5004,6 +5021,10 @@ var centerStar = document.createElement('div');
                         epubCalibratedPage = Math.max(1, Math.floor((epubLastLocation + 1) / epubLocPerPage) + 1 + pendingDir);
                         calcInfo += ' anchor=floor((' + epubLastLocation + '+1)/' + epubLocPerPage.toFixed(2) + ')+1' + (pendingDir > 0 ? '+1' : '-1');
                     }
+                } else if (bigJump) {
+                    epubCalibratedPage = Math.floor((locNow + 1) / epubLocPerPage) + 1;
+                    if (epubTotalPages > 0) epubCalibratedPage = Math.max(1, Math.min(epubCalibratedPage, epubTotalPages));
+                    calcInfo = 'bigJumpResync delta=' + deltaLoc + ' formula=floor((' + locNow + '+1)/' + epubLocPerPage.toFixed(2) + ')+1 expDir=' + pendingDir;
                 } else if (epubCalibratedPage === 0 && epubLocPerPage > 0) {
                     epubCalibratedPage = Math.floor((locNow + 1) / epubLocPerPage) + 1;
                     if (epubTotalPages > 0) epubCalibratedPage = Math.max(1, Math.min(epubCalibratedPage, epubTotalPages));
